@@ -142,7 +142,6 @@ fn owned_sockets_bypass_before_tuple_publication_without_identity_hooks() {
                 0,
             )
             .unwrap();
-        drop(storage);
         foreign
             .send_to(b"foreign", &udp.local_addr().unwrap().into())
             .unwrap();

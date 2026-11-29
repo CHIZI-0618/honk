@@ -32,6 +32,66 @@ fn map_io(error: MapError) -> io::Error {
     }
 }
 
+impl SocketRegistrar for OwnedSocketRegistrar {
+    fn register(&self, socket: BorrowedFd<'_>) -> io::Result<()> {
+        let mut storage = self.storage.lock();
+        let identity = SocketIdentity {
+            pid: self.pid,
+            pname: [0; honk_ebpf_common::TASK_COMM_LEN],
+        };
+        match storage.insert(&socket, &identity, aya_obj::generated::BPF_NOEXIST.into()) {
+            Ok(()) => Ok(()),
+            Err(MapError::SyscallError(error))
+                if error.io_error.raw_os_error() == Some(libc::EEXIST) =>
+            {
+                let existing = storage.get(&socket, 0).map_err(map_io)?;
+                if existing.pid == self.pid {
+                    Ok(())
+                } else {
+                    Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "socket identity belongs to another process",
+                    ))
+                }
+            }
+            Err(error) => Err(map_io(error)),
+        }
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(super) fn check_round_trip(map: &Map, mark: u32) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    let registrar = OwnedSocketRegistrar::from_map(map)?;
+    let socket = socket2::Socket::new(
+        socket2::Domain::IPV4,
+        socket2::Type::DGRAM,
+        Some(socket2::Protocol::UDP),
+    )?;
+    socket.set_mark(mark).context("set Android probe SO_MARK")?;
+    registrar
+        .register(socket.as_fd())
+        .context("register Android probe socket")?;
+    socket
+        .connect(
+            &"127.0.0.1:9"
+                .parse::<std::net::SocketAddr>()
+                .unwrap()
+                .into(),
+        )
+        .context("connect Android ownership probe without sending")?;
+    let observed = socket.mark().context("read Android probe SO_MARK")?;
+    println!(
+        "Android SO_MARK: configured=0x{mark:08x} connected=0x{observed:08x}; ownership uses socket storage"
+    );
+    let identity = registrar.storage.lock().get(&socket, 0)?;
+    anyhow::ensure!(
+        identity.pid == registrar.pid,
+        "socket identity changed across connect"
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,64 +201,4 @@ mod tests {
         .join()
         .unwrap();
     }
-}
-
-impl SocketRegistrar for OwnedSocketRegistrar {
-    fn register(&self, socket: BorrowedFd<'_>) -> io::Result<()> {
-        let mut storage = self.storage.lock();
-        let identity = SocketIdentity {
-            pid: self.pid,
-            pname: [0; honk_ebpf_common::TASK_COMM_LEN],
-        };
-        match storage.insert(&socket, &identity, aya_obj::generated::BPF_NOEXIST.into()) {
-            Ok(()) => Ok(()),
-            Err(MapError::SyscallError(error))
-                if error.io_error.raw_os_error() == Some(libc::EEXIST) =>
-            {
-                let existing = storage.get(&socket, 0).map_err(map_io)?;
-                if existing.pid == self.pid {
-                    Ok(())
-                } else {
-                    Err(io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        "socket identity belongs to another process",
-                    ))
-                }
-            }
-            Err(error) => Err(map_io(error)),
-        }
-    }
-}
-
-#[cfg(any(target_os = "android", test))]
-pub(super) fn check_round_trip(map: &Map, mark: u32) -> anyhow::Result<()> {
-    use anyhow::Context as _;
-    let registrar = OwnedSocketRegistrar::from_map(map)?;
-    let socket = socket2::Socket::new(
-        socket2::Domain::IPV4,
-        socket2::Type::DGRAM,
-        Some(socket2::Protocol::UDP),
-    )?;
-    socket.set_mark(mark).context("set Android probe SO_MARK")?;
-    registrar
-        .register(socket.as_fd())
-        .context("register Android probe socket")?;
-    socket
-        .connect(
-            &"127.0.0.1:9"
-                .parse::<std::net::SocketAddr>()
-                .unwrap()
-                .into(),
-        )
-        .context("connect Android ownership probe without sending")?;
-    let observed = socket.mark().context("read Android probe SO_MARK")?;
-    println!(
-        "Android SO_MARK: configured=0x{mark:08x} connected=0x{observed:08x}; ownership uses socket storage"
-    );
-    let identity = registrar.storage.lock().get(&socket, 0)?;
-    anyhow::ensure!(
-        identity.pid == registrar.pid,
-        "socket identity changed across connect"
-    );
-    Ok(())
 }
