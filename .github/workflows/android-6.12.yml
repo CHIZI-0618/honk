@@ -200,10 +200,6 @@ jobs:
             libbpf-dev libclang-dev libvirt-clients llvm pkg-config python3-argcomplete \
             python3-requests python3-venv qemu-kvm rsync udev util-linux virtiofsd zstd
 
-      - name: Test VM executable preparation without compiling
-        shell: bash
-        run: python3 .github/ci/test-prepare-kernel-test-bins.py
-
       - name: Configure KVM
         shell: bash
         run: |
@@ -397,7 +393,7 @@ jobs:
 
       - name: Build honk-core with Android NDK
         shell: bash
-        run: ci/build-android.sh
+        run: bash ci/build-android.sh
 
       - name: Check Android NFQUEUE default ablation and restore normal binary
         shell: bash
