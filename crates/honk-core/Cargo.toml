@@ -113,6 +113,9 @@ zip = { workspace = true, optional = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 libsystemd.workspace = true
 
+[target.'cfg(target_os = "android")'.dependencies]
+rustls-native-certs.workspace = true
+
 [features]
 default = ["clash-api", "jemalloc", "rprx"]
 # Enable real eBPF support (requires Linux kernel 6.12+)
@@ -155,6 +158,7 @@ rcgen.workspace = true
 boring.workspace = true
 tokio-boring.workspace = true
 rustls-pemfile.workspace = true
+rustls-native-certs.workspace = true
 webpki-roots.workspace = true
 brotli.workspace = true
 criterion = { version = "0.8", features = ["async_tokio", "html_reports"] }

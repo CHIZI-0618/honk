@@ -1615,6 +1615,7 @@ dependencies = [
  "regex",
  "reqwest",
  "rusqlite",
+ "rustls-native-certs",
  "rustls-pemfile",
  "rustls-platform-verifier",
  "serde",

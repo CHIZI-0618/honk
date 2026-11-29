@@ -90,6 +90,15 @@ the new branch; leave android, main and existing untracked artifacts intact.
 
 ## Proof and review
 
+Independent review found that `marked_http::Client::new` at the base revision
+selects the Android JVM-backed verifier for standalone HTTPS downloads. Add an
+Android-only system-PEM/WebPKI path; retain the existing Linux verifier, normal
+chain/hostname checks and explicit CA environment overrides. Exercise the actual
+Android configuration helper in isolated child processes for file and hashed
+directory stores, trusted chains, wrong names, unrelated roots and empty stores.
+Consumers (subscriptions, geodata and UI downloads) converge at this client and
+need no separate verifier. Run the regression remotely with the core suite.
+
 No local Cargo/Rust/NDK builds. Local shell syntax, formatting, workflow/static
 checks are permitted. Remote CI builds NDK and eBPF, validates .BTF and ELF,
 checks byte-identical embedded objects, runs affected config/core/outbound tests

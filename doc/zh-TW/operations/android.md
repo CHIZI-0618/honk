@@ -28,6 +28,7 @@ cd /data/adb/honk
 `HONK_RUNTIME_DIR` 可指定另一絕對路徑的私有目錄；常駐程式與 reload 命令須一致。
 取代執行檔前正常結束，不並行執行真實執行個體，不透過刪除持久 allocator pin 修復啟動。
 未設定 `SSL_CERT_FILE` / `SSL_CERT_DIR` 時尋找 Conscrypt / 系統 CA 目錄。
+HTTPS 下載直接讀取這些 PEM 根憑證並驗證憑證鏈與主機名稱，無需 JVM；沒有可用根憑證時拒絕下載。
 管理 API 需明確設定，綁定回環並設定驗證。
 
 ## netd 與核心參數

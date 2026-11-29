@@ -36,7 +36,9 @@ Stop gracefully before replacing the binary. Do not run parallel real
 instances or delete persistent allocator pins to fix a startup failure.
 
 Android CA discovery uses the Conscrypt/system certificate directory unless
-`SSL_CERT_FILE` or `SSL_CERT_DIR` is already set. API listeners remain disabled
+`SSL_CERT_FILE` or `SSL_CERT_DIR` is already set. HTTPS downloads load these PEM
+roots directly with standard chain and hostname verification; no JVM is required,
+and an empty usable CA store fails closed. API listeners remain disabled
 until configured; bind administration to loopback and configure authentication.
 
 ## netd and kernel parameters

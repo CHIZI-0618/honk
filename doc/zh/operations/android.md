@@ -28,6 +28,7 @@ cd /data/adb/honk
 `HONK_RUNTIME_DIR` 可指定另一绝对路径的私有目录；守护进程与 reload 命令必须一致。
 替换二进制前正常退出，不并行运行真实实例，不通过删除持久 allocator pin 修复启动。
 未设置 `SSL_CERT_FILE` / `SSL_CERT_DIR` 时发现 Conscrypt / 系统 CA 目录。
+HTTPS 下载直接读取这些 PEM 根证书并验证证书链和主机名，无需 JVM；没有可用根证书时拒绝下载。
 管理 API 需显式配置，绑定回环并配置认证。
 
 ## netd 与内核参数

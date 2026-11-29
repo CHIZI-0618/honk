@@ -18,6 +18,29 @@ use crate::proxy::AsyncReadWrite;
 
 type Stream = Box<dyn AsyncReadWrite>;
 
+// The Android platform verifier requires a JVM; this daemon has none.
+#[cfg(any(target_os = "android", test))]
+fn android_tls_config() -> anyhow::Result<rustls::ClientConfig> {
+    let loaded = rustls_native_certs::load_native_certs();
+    let mut roots = rustls::RootCertStore::empty();
+    let (accepted, rejected) = roots.add_parsable_certificates(loaded.certs);
+    anyhow::ensure!(accepted > 0, "Android system CA store has no usable roots");
+    if !loaded.errors.is_empty() || rejected > 0 {
+        tracing::warn!(
+            load_errors = loaded.errors.len(),
+            rejected,
+            "Some Android system CA certificates could not be loaded"
+        );
+    }
+    let provider = rustls::crypto::CryptoProvider::get_default()
+        .cloned()
+        .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
+    Ok(rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots)
+        .with_no_client_auth())
+}
+
 /// An answer whose body owns the connection it arrives on.
 pub(crate) type Response = http::Response<ResponseBody>;
 
@@ -108,15 +131,20 @@ impl Client {
     /// Fallible where `reqwest::Client::new` panics: a TLS setup failure must
     /// fail the download, not the task running it.
     pub(crate) fn new() -> anyhow::Result<Self> {
+        #[cfg(not(target_os = "android"))]
         use rustls_platform_verifier::BuilderVerifierExt;
 
+        #[cfg(not(target_os = "android"))]
         let provider = rustls::crypto::CryptoProvider::get_default()
             .cloned()
             .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
+        #[cfg(not(target_os = "android"))]
         let mut config = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()?
             .with_platform_verifier()?
             .with_no_client_auth();
+        #[cfg(target_os = "android")]
+        let mut config = android_tls_config()?;
         config.alpn_protocols.push(b"http/1.1".to_vec());
         Ok(Self {
             tls: Some(TlsConnector::from(Arc::new(config))),
