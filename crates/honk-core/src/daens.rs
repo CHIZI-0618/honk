@@ -7,6 +7,9 @@ use crate::sysctl::{require_off, set_sysctl};
 #[cfg(feature = "ebpf")]
 use tracing::{info, warn};
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const SO_NETNS_COOKIE_OPT: libc::c_int = 71;
+
 /// Validated identity of the daemon-owned `dae0`/`dae0peer` pair, read once
 /// over netlink right after creation (both ends still in the host namespace).
 /// The datapath PARAM is built only from this, so a zero ifindex or MAC never
@@ -152,7 +155,8 @@ pub(crate) fn create_dae0_link() -> anyhow::Result<(Dae0Guard, Dae0Setup)> {
     let _ = nl.addr_op(false, dae0_idx, netlink::FAM_V6, &host_v6.octets(), 64);
     let _ = nl.addr_op(true, dae0_idx, netlink::FAM_V6, &host_v6.octets(), 64);
 
-    // Enable IPv6 forwarding so daens-originated IPv6 packets reach the LAN.
+    // Android tethering owns host forwarding; configure only our namespace.
+    #[cfg(not(target_os = "android"))]
     let _ = set_sysctl("net.ipv6.conf.all.forwarding", "1");
 
     Ok((guard, setup))
@@ -310,8 +314,8 @@ pub(crate) fn setup_daens_namespace(tproxy_mark: u32, tproxy_port: u16) -> anyho
         .map_err(|e| anyhow::anyhow!("host neighbour for daens peer: {e}"))?;
     let _ = nl.neigh_replace(dae0_idx, FAM_V6, &peer_v6.octets(), &peer_mac);
 
-    // Make sure the host forwards traffic between dae0 and the LAN/WAN
-    // interfaces; this is required for the SYN-ACK path back to the client.
+    // Android tethering owns host forwarding; configure only our namespace.
+    #[cfg(not(target_os = "android"))]
     set_sysctl("net.ipv4.ip_forward", "1")
         .map_err(|e| anyhow::anyhow!("enable net.ipv4.ip_forward: {e}"))?;
 
@@ -323,7 +327,7 @@ pub(crate) fn setup_daens_namespace(tproxy_mark: u32, tproxy_port: u16) -> anyho
 /// Path of the daens network-namespace bind-mount, kept for external
 /// tooling compatibility (`ip netns exec`, debug shells). The engine
 /// itself never depends on it — the namespace is FD-owned (below).
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const DAENS_NS_PATH: &str = "/var/run/netns/daens";
 
 /// Runtime truth for "daens is set up", set by [`setup_daens_namespace`]
@@ -331,7 +335,7 @@ pub(crate) const DAENS_NS_PATH: &str = "/var/run/netns/daens";
 /// `DAENS_NS_PATH` existing — a leftover or failed compat mount says
 /// nothing about the datapath (a first clean deploy once bound every
 /// TPROXY listener into the host namespace because of that confusion).
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) static DAENS_READY: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
@@ -389,14 +393,14 @@ fn create_daens_namespace() -> anyhow::Result<&'static std::os::unix::io::OwnedF
         // crucially NOT via a self-MS_BIND, which would stack-duplicate
         // every nsfs mount beneath it (lab ns pins included) on every
         // engine restart.
-        let _ = std::fs::create_dir_all("/var/run/netns");
+        let compat_parent_ready = std::fs::create_dir_all("/var/run/netns").is_ok();
         // /proc/mounts lists the real path (/var/run is a symlink to
         // /run) — check the canonical path or every engine start
         // mounts a fresh tmpfs over the registry, hiding iproute2's
         // namespace files (the lab netns "disappears"). The tmpfs must
         // be mounted BEFORE the target file is created, or the mount
         // hides it and the bind below fails on a first clean deploy.
-        if !is_mountpoint("/run/netns") {
+        if compat_parent_ready && !is_mountpoint("/run/netns") {
             match nix::mount::mount(
                 Some("tmpfs"),
                 "/var/run/netns",
@@ -410,21 +414,22 @@ fn create_daens_namespace() -> anyhow::Result<&'static std::os::unix::io::OwnedF
                 Err(error) => warn!("tmpfs mount on /run/netns failed: {error}"),
             }
         }
-        let compat_target_ready = match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(DAENS_NS_PATH)
-        {
-            Ok(_) => {
-                COMPAT_FILE_CREATED.store(true, std::sync::atomic::Ordering::Relaxed);
-                true
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => true,
-            Err(error) => {
-                warn!("create compat daens target failed: {error}");
-                false
-            }
-        };
+        let compat_target_ready = compat_parent_ready
+            && match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(DAENS_NS_PATH)
+            {
+                Ok(_) => {
+                    COMPAT_FILE_CREATED.store(true, std::sync::atomic::Ordering::Relaxed);
+                    true
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => true,
+                Err(error) => {
+                    warn!("create compat daens target failed: {error}");
+                    false
+                }
+            };
         if compat_target_ready {
             // The bind result is reported, never silently ignored — a failed
             // compat mount leaves debug tooling unable to find daens.
@@ -488,7 +493,7 @@ pub(crate) fn daens_netns_cookie() -> anyhow::Result<u64> {
             libc::getsockopt(
                 socket.as_raw_fd(),
                 libc::SOL_SOCKET,
-                libc::SO_NETNS_COOKIE,
+                SO_NETNS_COOKIE_OPT,
                 (&raw mut cookie).cast(),
                 &mut length,
             )
@@ -520,7 +525,7 @@ pub(crate) fn daens_netns_cookie() -> anyhow::Result<u64> {
 /// process-wide mutex serializes the switches; it is not strictly required
 /// for correctness (each switch is per-thread) but keeps enter/leave pairs
 /// easy to reason about and the logs ordered.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) fn with_daens_netns<R>(
     op: &str,
     f: impl FnOnce() -> anyhow::Result<R>,

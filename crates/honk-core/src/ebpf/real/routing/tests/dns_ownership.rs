@@ -199,9 +199,25 @@ fn compile(rules: &[honk_config::routing::RoutingRule]) -> RoutingPushPlan {
 fn publish(
     rules: &[honk_config::routing::RoutingRule],
 ) -> (RealEbpfBackend, RoutingPushPlan, TproxyListeners) {
+    publish_profile(rules, false)
+}
+
+fn publish_profile(
+    rules: &[honk_config::routing::RoutingRule],
+    android_socket_ownership: bool,
+) -> (RealEbpfBackend, RoutingPushPlan, TproxyListeners) {
     let plan = compile(rules);
-    let mut backend =
-        RealEbpfBackend::load_routing_test_fixture(&object(), fixture_param()).unwrap();
+    let programs: Vec<_> = crate::ebpf::interface::TcProgram::ALL
+        .into_iter()
+        .filter(|program| program.routes())
+        .collect();
+    let mut backend = RealEbpfBackend::load_routing_test_fixture_profile(
+        &object(),
+        fixture_param(),
+        &programs,
+        android_socket_ownership,
+    )
+    .unwrap();
     backend.publish_routing_plan(&plan, &[]).unwrap();
     let listeners = TproxyListeners::new();
     listeners.publish(&mut backend).unwrap();

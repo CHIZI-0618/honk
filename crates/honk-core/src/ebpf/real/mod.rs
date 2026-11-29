@@ -21,24 +21,31 @@ use super::{
     probe::BatchCapability, validate_udp_decision_transition,
 };
 
-/// Parse the running kernel version from /proc/version.
-/// Returns `(major, minor, patch)` on success; `patch` defaults to 0
-/// if the version string only carries two components.
-fn kernel_version() -> Option<(u32, u32, u32)> {
-    let version = std::fs::read_to_string("/proc/version").ok()?;
-    let ver_str = version.split_whitespace().nth(2)?;
-    let parts: Vec<&str> = ver_str.split('.').collect();
-    if parts.len() >= 2 {
-        let major = parts[0].parse::<u32>().ok()?;
-        let minor = parts[1].parse::<u32>().ok()?;
-        let patch = parts
-            .get(2)
-            .and_then(|s| s.parse::<u32>().ok())
-            .unwrap_or(0);
-        Some((major, minor, patch))
-    } else {
-        None
+fn parse_kernel_release(release: &str) -> Option<(u32, u32, u32)> {
+    fn leading_number(part: &str) -> Option<u32> {
+        let end = part
+            .find(|character: char| !character.is_ascii_digit())
+            .unwrap_or(part.len());
+        part[..end].parse().ok()
     }
+
+    let mut parts = release.trim().split('.');
+    let major = leading_number(parts.next()?)?;
+    let minor = leading_number(parts.next()?)?;
+    let patch = parts.next().and_then(leading_number).unwrap_or(0);
+    Some((major, minor, patch))
+}
+
+/// Parse the running kernel version, including Android GKI suffixes such as
+/// `6.12.23-android16-4-g...`.
+fn kernel_version() -> Option<(u32, u32, u32)> {
+    std::fs::read_to_string("/proc/sys/kernel/osrelease")
+        .ok()
+        .and_then(|release| parse_kernel_release(&release))
+        .or_else(|| {
+            let version = std::fs::read_to_string("/proc/version").ok()?;
+            parse_kernel_release(version.split_whitespace().nth(2)?)
+        })
 }
 
 /// Real eBPF backend backed by Aya and kernel BPF maps.
@@ -79,6 +86,8 @@ pub struct RealEbpfBackend {
     #[cfg(test)]
     retirement_faults: retirement::RetirementFaults,
     tcp_proof_link: Option<aya::programs::sock_ops::SockOpsLink>,
+    #[cfg(target_os = "android")]
+    socket_registration: Option<honk_outbound::util::SocketRegistrationGuard>,
     /// Runtime probe for `BPF_MAP_LOOKUP_BATCH` (janitor map scans).
     cap_lookup_batch: BatchCapability,
     cap_flow_lookup_batch: BatchCapability,
@@ -196,12 +205,16 @@ mod interface_startup;
 mod interface_state;
 mod layout;
 mod observation;
+#[cfg(any(target_os = "android", test))]
+mod preflight;
 mod process_name;
 pub(crate) mod programs;
 #[cfg(feature = "native-api")]
 pub(crate) mod receive_trace;
 mod retirement;
 mod routing;
+#[cfg(any(target_os = "android", test))]
+mod socket_registration;
 pub(crate) mod syscall;
 mod tcp_binding;
 #[cfg(test)]
@@ -215,6 +228,9 @@ use syscall::{
     validate_loaded_udp_decision_sequence,
 };
 pub use tcp_binding::TcpKernelPin;
+
+#[cfg(target_os = "android")]
+pub(crate) use preflight::run as android_preflight;
 
 fn conn_key(outbound: u8, domain: u32, ipver: u32) -> u32 {
     (outbound as u32)
@@ -869,6 +885,10 @@ impl EbpfBackend for RealEbpfBackend {
         }
     }
 
+    fn validate_runtime_config(&self, config: &honk_config::Config) -> anyhow::Result<()> {
+        crate::platform::validate_android_datapath_config(config, cfg!(target_os = "android"))
+    }
+
     #[cfg(feature = "native-api")]
     fn prepare_receive_trace(&self) -> Option<programs::ReceiveTracePreparation> {
         self.programs
@@ -966,6 +986,10 @@ impl EbpfBackend for RealEbpfBackend {
         self.dae0_ingress_link = None;
         self.dae0peer_ingress_link = None;
         self.sk_lookup_link = None;
+        #[cfg(target_os = "android")]
+        {
+            self.socket_registration = None;
+        }
         info!("BPF hooks detached, network restored");
         Ok(())
     }

@@ -12,17 +12,22 @@ fn set_sysctl_at(key: &str, value: &str, path: &str) -> anyhow::Result<()> {
     // Prefer /proc/sys because the standalone `sysctl` binary may not be on
     // PATH in minimal environments (e.g. NixOS containers).
     if let Err(e) = std::fs::write(path, format!("{}\n", value)) {
-        let output = std::process::Command::new("sysctl")
-            .args(["-w", &format!("{}={}", key, value)])
-            .output()?;
-        if !output.status.success() {
-            anyhow::bail!(
-                "sysctl -w {}={} failed: {} (proc write also failed: {})",
-                key,
-                value,
-                String::from_utf8_lossy(&output.stderr),
-                e
-            );
+        #[cfg(target_os = "android")]
+        anyhow::bail!("write sysctl {key} at {path}: {e}");
+        #[cfg(not(target_os = "android"))]
+        {
+            let output = std::process::Command::new("sysctl")
+                .args(["-w", &format!("{}={}", key, value)])
+                .output()?;
+            if !output.status.success() {
+                anyhow::bail!(
+                    "sysctl -w {}={} failed: {} (proc write also failed: {})",
+                    key,
+                    value,
+                    String::from_utf8_lossy(&output.stderr),
+                    e
+                );
+            }
         }
     }
     Ok(())

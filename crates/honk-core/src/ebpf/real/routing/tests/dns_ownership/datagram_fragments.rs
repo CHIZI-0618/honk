@@ -7,6 +7,47 @@ const PORT_FIRST: u16 = 40000;
 /// deliberately not imported from production so a drifting value fails these tests.
 const FRAGMENT_TTL_NS: u64 = 30_000_000_000;
 
+#[test]
+#[ignore = "requires root, Linux 6.12+, and HONK_ROUTING_TEST_OBJECT; disposable VM only"]
+fn android_profile_preserves_lan_without_nfqueue() {
+    isolated(|| {
+        for android in [false, true] {
+            let (mut backend, _, _listeners) = publish_profile(
+                &[rule(
+                    "client",
+                    RoutingCondition::default(),
+                    "proxy",
+                    0,
+                    false,
+                )],
+                android,
+            );
+            load_classifier(&mut backend, "lan_ingress_l2");
+            backend.set_datapath_flags(0).unwrap();
+            for (src, _, dst) in families() {
+                for (protocol, port, flags) in [
+                    (IPPROTO_TCP, 443, 2),
+                    (IPPROTO_UDP, 443, 0),
+                    (IPPROTO_UDP, 53, 0),
+                ] {
+                    let frame = packet(src, dst, protocol, 42000 + port, port, 0, flags);
+                    let result = run(&backend, "lan_ingress_l2", &frame, SkbInput::default());
+                    assert_eq!(
+                        result.verdict, TC_ACT_REDIRECT,
+                        "android={android} protocol={protocol} port={port} src={src}"
+                    );
+                    assert_eq!(result.mark & NFQUEUE_PENDING_MARK, 0);
+                }
+                let frame = fragment(src, dst, 53, 0x612, true);
+                assert_eq!(
+                    run(&backend, "lan_ingress_l2", &frame, SkbInput::default()).verdict,
+                    TC_ACT_SHOT
+                );
+            }
+        }
+    });
+}
+
 /// One fragment of a UDP datagram. The first fragment carries the UDP header and MF;
 /// a later fragment is the bare second 8-byte block.
 fn fragment(src: IpAddr, dst: IpAddr, dst_port: u16, id: u32, first: bool) -> Vec<u8> {

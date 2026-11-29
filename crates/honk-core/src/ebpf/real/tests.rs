@@ -1,5 +1,16 @@
 use super::*;
 
+#[test]
+fn android_kernel_release_suffix_preserves_patch_version() {
+    assert_eq!(
+        parse_kernel_release("6.12.23-android16-4-g123\n"),
+        Some((6, 12, 23))
+    );
+    assert_eq!(parse_kernel_release("6.12-gki"), Some((6, 12, 0)));
+    assert_eq!(parse_kernel_release("not-a-version"), None);
+}
+
+mod android_sockets;
 mod attachment;
 mod bindings;
 mod btf_source;
