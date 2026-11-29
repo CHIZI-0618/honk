@@ -1,0 +1,16 @@
+# Replace wlan0 with the active Android uplink. No hotspot is created by honk.
+global {
+    wan_interface: wlan0
+    # Enable Android tethering first, then set its actual software interface:
+    # lan_interface: ap0
+    data_dir: '/data/adb/honk/data'
+    log_level: info
+    auto_config_kernel_parameter: false
+    nfqueue_enable: false
+}
+
+# Direct-only smoke configuration. Add your nodes/groups and select them here
+# to test proxy service; a successful direct request is not proxy evidence.
+routing {
+    fallback: direct
+}

@@ -162,6 +162,8 @@ TCP syslog 接收端：數字 IP 加連接埠，例如 `192.0.2.10:514` 或 `[20
 
 ### nfqueue_enable
 
+Root Android 上預設值為 `false`；明確要求 `true` 也在佇列或 nftables 探測前關閉。即使啟用 `auto_config_kernel_parameter`，也保留主機 sysctl。netd 共存、熱點設定及限制見 [Android 維運指南](../operations/android.md)。
+
 把有歧義的 LAN 轉發 UDP 原始封包留在 NFQUEUE，直到使用者空間做出最終決策。此功能需要真實 eBPF 後端。
 
 啟動降級會記錄 `NFQUEUE is unavailable at startup; continuing with NFQUEUE staging disabled`，並帶 `reason` 欄位：`the mock eBPF backend was selected`、`honk-core was built without the ebpf feature`，或固定佇列前置檢查的錯誤。honk 不改寫設定檔，在本行程內保持關閉。

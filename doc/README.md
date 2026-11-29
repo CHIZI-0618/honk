@@ -44,6 +44,8 @@ Per-release configuration changes that affect an existing configuration. One fil
 
 ## Operations / 运维
 
+Rooted Android 6.12+: [English](en/operations/android.md) / [简体中文](zh/operations/android.md) / [正體中文](zh-TW/operations/android.md).
+
 | Document | English | 简体中文 | 正體中文 |
 | ---------- | --------- | ------ | ------ |
 | DNS canary and rollback runbook | [en/operations/dns-rollout.md](./en/operations/dns-rollout.md) | [zh/operations/dns-rollout.md](./zh/operations/dns-rollout.md) | [zh-TW/operations/dns-rollout.md](./zh-TW/operations/dns-rollout.md) |

@@ -162,6 +162,8 @@ Hosts running systemd-networkd should prefer the explicit `IPv6AcceptRA=yes` in 
 
 ### nfqueue_enable
 
+On rooted Android, this defaults to `false`; explicit `true` is disabled before queue or nftables probing. Host sysctl tuning is preserved even when `auto_config_kernel_parameter` is enabled. See the [Android runbook](../operations/android.md) for netd coexistence, hotspot setup and limitations.
+
 Holds ambiguous LAN-forwarded UDP originals in NFQUEUE until userspace reaches a terminal decision. The setting requires the real eBPF backend.
 
 The startup downgrade logs `NFQUEUE is unavailable at startup; continuing with NFQUEUE staging disabled` with a `reason` field: `the mock eBPF backend was selected`, `honk-core was built without the ebpf feature`, or the fixed-queue preflight error. honk leaves the configuration file unchanged and keeps the setting off for the process.
